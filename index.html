@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no"><title>RAINLINE 4.0 · 雨线极速</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no"><title>RAINLINE 4.0.1 · 雨线极速</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#03090e;color:#f6fbff;font:500 15px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;user-select:none;overflow:hidden}
 canvas,#menu,#loading{position:fixed;inset:0;width:100%;height:100%;display:block}
@@ -90,7 +90,7 @@ kbd{display:inline-block;padding:.28em .47em;margin-right:.42em;border:1px solid
 <div id="stats" hidden><div id="clock">00:00.000</div><div id="track"><span id="section"></span><span id="distance"></span></div><div id="rail"><i></i></div></div>
 <div id="hint" hidden>按住 <kbd>W</kbd> 起步</div>
 <div id="menu">
-<footer><i class="logo"></i><b>RAINLINE &nbsp; / &nbsp; GT 4.0</b></footer>
+<footer><i class="logo"></i><b>RAINLINE &nbsp; / &nbsp; GT 4.0.1</b></footer>
 <div id="options"><button id="sun"></button><button id="weather"></button><button id="graphics"></button><button id="sound"></button><button id="fullscreen">全屏 ↗</button></div>
 <div id="hero">
 <div id="tag">NIGHT RUN &nbsp; / &nbsp; 01</div>
@@ -1429,8 +1429,8 @@ void main(){
     vec2 delta=st-cars[i].xy;
     float shadow=1.-smoothstep(.65,1.35,length(delta*vec2(.8,.38)));
     vec2 ds=abs(delta-vec2(.49,-.35));
-    float cast=1.-smoothstep(.9,1.12,max(ds.x*.81,ds.y*.455));
-    c*=1.-max(.83*shadow,.51*cast*direct);
+    float projectedShadow=1.-smoothstep(.9,1.12,max(ds.x*.81,ds.y*.455));
+    c*=1.-max(.83*shadow,.51*projectedShadow*direct);
     float l=(abs(delta.x)-.69);
     c+=rain*vec3(1.,.017,.006)*(.32+grain.g*.27)*exp(-l*l*7.-abs(delta.y+3.)*.32);
    }
