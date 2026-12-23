@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no"><title>RAINLINE 5.1 · 雨线极速</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no"><title>RAINLINE 5.1.1 · 雨线极速</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#03090e;color:#f6fbff;font:500 15px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;user-select:none;overflow:hidden}
 canvas,#menu,#loading{position:fixed;inset:0;width:100%;height:100%;display:block}
@@ -99,7 +99,7 @@ kbd{display:inline-block;padding:.28em .47em;margin-right:.42em;border:1px solid
 <div id="stats" hidden><div id="clock">00:00.000</div><div id="track"><span id="section"></span><span id="distance"></span></div><div id="rail"><i></i></div></div>
 <div id="hint" hidden>按住 <kbd>W</kbd> 起步</div>
 <div id="menu">
-<footer><i class="logo"></i><b>RAINLINE &nbsp; / &nbsp; GT 5.1</b></footer>
+<footer><i class="logo"></i><b>RAINLINE &nbsp; / &nbsp; GT 5.1.1</b></footer>
 <div id="options"><button id="sun"></button><select id="weather" aria-label="天气"><option>动态天气</option><option>晴天</option><option>小雨</option><option>暴雨</option><option>雷暴</option><option>浓雾</option><option>阴天</option><option>雨天</option></select><button id="graphics"></button><button id="sound"></button><button id="fullscreen">全屏 ↗</button></div>
 <div id="hero">
 <div id="tag">NIGHT RUN &nbsp; / &nbsp; 01</div>
@@ -2401,7 +2401,7 @@ const fleet=[
  ['APEX X','极速旗舰',450,22000,1520,3.2,1.61,-.131,0],["AUREA V12","意式中置超跑",398,0,1310,1.87,1.53,-.124,6],
  ['AZUR 16','长尾超跑',430,0,1780,2.52,1.44,-.11,7],
  ['RIVA GT-R','赛道赛车',342,0,1355,1.73,1.58,-.13,8],['CONCEPT GT','中置概念超跑',386,0,1440,1.91,1.56,-.106,9]];
-const modes=['午夜狂飙','警车追逐','地下赛车','极限穿车'],goals=['高速得分，甩开追兵，冲过港区终点','甩开警车，拉开 135 米并保持 4 秒','击败三名车手，率先完成 19.2 km','90 秒内贴近超车，连击挑战 5,000 分'];
+const modes=['午夜狂飙','警车追逐','地下赛车','极限穿车'],goals=['高速得分，甩开追兵，冲过港区终点','甩开警车，拉开 135 米并保持 4 秒','封闭公路 · 你和 3 名 AI 竞速 · 19.2 km','90 秒内贴近超车，连击挑战 5,000 分'];
 const paints=[0xae2236,0x94a4bd,0x172031,0xdb6932,0x13a9a5,0x5f48a8,0x1052ae,0xe8eae7],led=['#63fff4','#ff6055','#faa633','#ac7dff','#f9fbff'];
 let heli,rotor,smoke;
 let save={cash:2400,id:9,owned:[0,6,7,8,9],parts:fleet.map((_,i)=>[0,0,0,0,0,0,i===9?0:i===6?3:i>=7?i-1:i,i===9?0:i===6?2:i>=7?1:0,i===6||i===8?1:0,i%5]),best:[0,0,0,0]};
@@ -2496,7 +2496,6 @@ function resetRun(){
  rank=4;replay=-1;tape=[];blockAt=0;fuel=nos=100;storm=8.5;thunderAt=-1;
  if(online){traffic=[];return}
  if(mode===2){
-  traffic=traffic.filter(v=>v.s>100);
   [-5.55,-1.85,5.55].forEach((x,i)=>traffic.push({x,s:1,speed:0,rival:true,style:[8,6,7][i],target:x,max:[34,48,63,80][difficulty]+3*i}))
  }
  if(mode===1)pursuit(3);
@@ -2851,7 +2850,7 @@ let traffic=[],state='home',time=0,elapsed=0,started=false,hits=0,peak=0,passes=
 let quality=2,rain=.9,mirrors=true,wipers=true,muted=false,ready=false,storm=8.5,flash=0,thunderAt=-1,shiftUp=0,shiftDown=0;
 let frameTime=0,accum=0,measure=0,frames=0,noticeTimer,resizeTimer;
 function resetTraffic(){
- const rng=random(79191);traffic=[];if(route===4)return;
+ const rng=random(79191);traffic=[];if(mode===2||route===4||online)return;
  for(let lane=0;lane<4;lane++){
   for(let z=[37,13,67,23][lane];z<lengthM+600;z+=mode===3?68+rng()*62:193+rng()*184){
    let speed=[32,26,23,19][lane];
