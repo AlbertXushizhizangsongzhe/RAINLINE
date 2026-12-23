@@ -59,6 +59,34 @@ kbd{display:inline-block;padding:.28em .47em;margin-right:.42em;border:1px solid
 #hero #again{margin-top:.5em}#notice{z-index:5;pointer-events:none}
 @media(max-height:630px){#hero h1{font-size:7vh}#details{margin:1vh 0}#extra{margin-bottom:.45em}#controls{display:none}}
 </style>
+<style>
+.pit{width:min(580px,92vw);border:1px solid #397279;color:white;background:linear-gradient(135deg,#102936,#030d16);padding:clamp(18px,3vw,38px);line-height:1.6;max-height:90vh;overflow:auto}
+.pit::backdrop{background:#010911c9;backdrop-filter:blur(6px)}
+.pit h2{margin:.3em 0;font-size:1.6em}.pit p{color:#bfd3de;font-size:14px}
+.pit button{padding:.63em 1em;background:#244051;border-radius:3px;margin:4px 0}.pit button:hover,.pit .hot{background:#66f6e7;color:#051923}
+.pit button:disabled{opacity:.4}.pit small,#duelStatus{color:#76ede0;display:block}.pit textarea{resize:none;width:100%;height:54px;color:white;background:#03111e;border:1px solid #35535d;padding:9px}
+.pit .close{float:right;background:none}
+#catalog button{display:block;width:100%;text-align:left;border-left:4px solid var(--tone);background:linear-gradient(95deg,#173747,#0b202d);padding:14px;margin:10px 0}
+#catalog button:hover,#catalog .current{color:white;background:#255062}
+#catalog b{font-size:1.23em;margin-right:1em}#catalog span{display:block;letter-spacing:.08em;color:#bcdae3;font-size:.87em}
+#extra{flex-wrap:wrap}#extra #network{border:1px solid #5be2d6;color:#8cfff1}
+#duelHUD{position:fixed;top:16%;left:50%;transform:translateX(-50%);text-align:center;background:#02131ed9;color:#84fff3;padding:.55em 1em;font-size:clamp(14px,1.45vw,26px);font-weight:700}
+</style>
+<div id="duelHUD" hidden></div>
+<dialog class="pit" id="tracks"><button class="close" id="backTrack">关闭 ×</button><small>RAINLINE / 赛道选择</small><h2>选择赛道</h2><div id="catalog"></div></dialog>
+<dialog class="pit" id="connect"><button class="close" id="disconnect">离开 ×</button><small>RAINLINE / 1 V 1</small><h2>双人冲刺</h2>
+<p id="raceBrief"></p><p>房主创建邀请，好友粘贴邀请并生成回执，房主粘贴回执完成连接。只与信任的好友分享，连接码可能包含网络地址。</p>
+<div id="pair">
+<label><input type="checkbox" id="internet"> 跨网络尝试直连（使用 Google STUN）</label>
+<p>同一 Wi-Fi 可不勾选。跨网络时两人都勾选，无中继服务，部分网络无法连接。</p>
+<button id="createRoom" class="hot">创建邀请</button>
+<textarea id="received" placeholder="在此粘贴好友发来的邀请或回执" maxlength="64000"></textarea>
+<button id="joinRoom">加入并生成回执</button> <button id="applyReply" hidden>应用回执</button>
+<textarea id="localCode" readonly placeholder="生成的连接码会显示在这里"></textarea>
+<button id="copyCode">复制连接码</button>
+</div>
+<div id="duelStatus"></div><button id="readyUp" hidden class="hot">准备就绪</button>
+</dialog>
 <div id="stats" hidden><div id="clock">00:00.000</div><div id="track"><span id="section"></span><span id="distance"></span></div><div id="rail"><i></i></div></div>
 <div id="hint" hidden>按住 <kbd>W</kbd> 起步</div>
 <div id="menu">
@@ -68,7 +96,7 @@ kbd{display:inline-block;padding:.28em .47em;margin-right:.42em;border:1px solid
 <div id="tag">NIGHT RUN &nbsp; / &nbsp; 01</div>
 <h1 id="word">RAIN<span>LINE</span></h1><div id="title">雨夜极速</div>
 <div id="details"></div>
-<div id="extra"><button id="mode"></button><button id="shop">地下车库</button><button id="home">返回发车区</button><button id="review">回放</button><button id="help">按键指南</button></div><button id="launch"><b id="startText">开始驾驶</b><small>ENTER &nbsp; ⟶</small></button>
+<div id="extra"><button id="mode"></button><button id="route"></button><button id="network">双人联机</button><button id="shop">地下车库</button><button id="home">返回发车区</button><button id="review">回放</button><button id="help">按键指南</button></div><button id="launch"><b id="startText">开始驾驶</b><small>ENTER &nbsp; ⟶</small></button>
 <button id="again" hidden>重新发车 &nbsp; R</button>
 </div>
 <div id="controls"><span><kbd>W</kbd>油门</span><span><kbd>S</kbd>刹车 / 倒车</span><span><kbd>A</kbd><kbd>D</kbd>转向</span><span><kbd>空格</kbd>手刹</span><span><kbd>C</kbd>视角</span><span><kbd>Z</kbd><kbd>X</kbd>看侧窗</span><span><kbd>Shift</kbd>氮气</span><span><kbd>P</kbd>暂停</span></div>
@@ -1278,7 +1306,7 @@ void main(){uv=vec2(gl_VertexID==1?2.:0.,gl_VertexID==2?2.:0.);gl_Position=vec4(
 const sceneVars=`
 uniform vec3 cam;
 uniform vec2 view,rot,res;
-uniform float sun,twilight,mist,lamps,aspect,focal,hor,flip,flash,time,rain,tun,back;
+uniform float region,sun,twilight,mist,lamps,aspect,focal,hor,flip,flash,time,rain,tun,back;
 uniform sampler2D sky,noiseMap;
 vec3 skyline(vec3 r){
  float a=atan(r.x,r.z);
@@ -1288,10 +1316,14 @@ vec3 skyline(vec3 r){
  col=mix(col,vec3(.023,.06,.095),smoothstep(.0,.55,-v));
  float k=clamp(r.y/length(r),0.,1.);
  col=col*vec3(.84,.89,.97)+vec3(.036,.097,.128)*exp(-k*10.);
- col=mix(col,col*.6+mix(vec3(.42,.53,.59),vec3(.19,.48,.74),min(1.,k*2.)),sun);
- col+=twilight*vec3(.54,.21,.067)*exp(-k*4.);
+ if(region>.5&&region<1.5){
+   float ridge=.20+.065*sin(a*11.)+.038*cos(a*29.)+.012*sin(a*64.);
+   col=mix(vec3(.068,.135,.161)+k*.18,texture(sky,vec2(u,.26-.42*k)).rgb*.81,smoothstep(ridge,ridge+.005,k));
+  }else if(region>2.5){col=col.brg*vec3(.99,.77,1.);}
+  col=mix(col,col*.48+mix(vec3(.31,.39,.43),vec3(.08,.29,.49),min(1.,k*2.)),sun);
+ col+=twilight*vec3(.26,.096,.038)*exp(-k*4.);
  col=mix(col,vec3(.51,.59,.64),mist*.88);
- return col+flash*vec3(.53,.65,.87)*(.2+k);
+ return col+flash*vec3(.26,.32,.43)*(.2+k);
 }
 `;
 const background=shader(screenVS,sceneVars+`in vec2 uv;out vec4 frag;
@@ -1385,8 +1417,8 @@ void main(){
    }
    reflection/=7.;
    float F=.32+.51*smoothstep(2.,28.,dist);
-   c+=reflection*(.9+.32*grit)*F*(.56+pools*.62)*(1.-markings*.52);
-   c+=pow(max(reflection-.32,vec3(0.)),vec3(2.))*(1.1+grit);
+   c+=reflection*(.9+.32*grit)*F*(.56+pools*.62)*(1.-sun*.44)*(1.-markings*.52);
+   c+=pow(max(reflection-.32,vec3(0.)),vec3(2.))*(.87+grit*.73)*(1.-.7*sun);
    for(int i=0;i<6;i++){
     vec2 delta=st-cars[i].xy;
     float shadow=1.-smoothstep(.65,1.35,length(delta*vec2(.8,.38)));
@@ -1435,19 +1467,110 @@ void main(){
    c+=vec3(.8,.9,1.)*pow(max(0.,dot(r,normalize(vec3(-.5,.6,-.34)))),46.);
   }
  }
- c+=sun*(1.-tun)*(.14+c*.29)+twilight*vec3(.135,.052,.011)*(1.-tun);c=mix(haze,c,fog);
+ c+=sun*(1.-tun)*(.066+c*.083)+twilight*vec3(.07,.028,.008)*(1.-tun);
+ c=mix(haze,c,fog);
+ vec3 high=max(c-.69,vec3(0.));
+ c=min(c,vec3(.69))+.31*high/(high+.31);
  frag=vec4(c,1.);
 }`;
 const objectShader=shader(geomVS,geomFS);
 
 ;
+const routes=[
+ ['滨海高速','跨海桥 · 双隧道 · 综合',[[864,1344],[3456,3840]]],
+ ['雾松山道','针叶林 · 连续弯 · 技术',[[576,864],[2112,2496],[4032,4320]]],
+ ['赤湾货港','集装箱 · 龙门吊 · 高速',[[2688,2976]]],
+ ['星环大道','灯环 · 玻璃塔楼 · S 弯',[[1056,1440],[2784,3168],[3936,4128]]]
+];
+let route=0;
+function loadRoute(i){
+ if(i!==route){
+  for(const m of segments.values()){gl.deleteBuffer(m.buf);gl.deleteVertexArray(m.vao)}
+  segments.clear();route=i;roadInit();atlasTexture();getSegments(0);
+  if(room){gl.deleteBuffer(room.buf);gl.deleteVertexArray(room.vao);buildRoom()}
+ }
+ $('route').textContent=routes[i][0]+'　⌄';
+}
+function decor(id,m,rand){
+ const s=id*96,box=(...a)=>m.box(...a),q=(...a)=>m.quad(...a);
+ if(route===1){
+  for(let side of [-1,1]){
+   for(let i=0;i<12;i++){
+    const z=s+i*8;
+    const ridge=t=>[side*(19+5*sin(t*.047)),13+9*sin(t*.021+side)+6*sin(t*.052),t];
+    q([side*10,-2,z],[side*10,-2,z+8],ridge(z+8),ridge(z),i%2?0x35464a:0x39494d);
+    for(let j=0;j<3;j++){
+     const x=side*(11+rand()*9),b=(Math.abs(x)-11)*.62,h=7+rand()*15,Z=z+rand()*8;
+     box(x,b+1,Z,.32,5,.3,0x302625);
+     for(let layer=0;layer<4;layer++){
+      const y=b+h*(.15+layer*.18),r=h*(.23-layer*.034);
+      const apex=[x,y+h*.36,Z];
+      for(let k=0;k<6;k++){
+       const v=a=>[x+r*cos(a),y,Z+r*sin(a)];
+       q(v(k*1.047),v((k+1)*1.047),apex,apex,[0x113930,0x194539,0x28563f,0x38694f][layer])
+      }
+     }
+    }
+   }
+   for(let z=s;z<s+96;z+=16){
+    const x=side*8.7;
+    if(curve(z)*side<-.001){
+     box(x,2,z,1.4,1.22,.12,0x131a18);
+     for(let d of [-1,1])q([x-side*.5,2,z-.08],[x+side*.01,2,z-.08],[x+side*.54,2+.52*d,z-.08],[x,2+.52*d,z-.08],0xffb535,1)
+    }
+   }
+  }
+ }
+ if(route===2){
+  for(let d of [-1,1]){
+   for(let j=0;j<8;j++){
+    let h=1+Math.floor(rand()*4),z=s+j*12+6,x=d*(13+rand()*6);
+    for(let k=0;k<h;k++){
+     let y=k*2.65+1.23;
+     box(x,y,z,2.6,2.6,11.8,[0x963f27,0x225369,0x1d6763,0xbf802c,0x5c6773][Math.floor(rand()*5)]);
+     for(let a=-5;a<=5;a++)box(x-d*1.31,y,z+a,.09,2.55,.09,0x313b43);
+     for(let a of [-1,1])box(x+a*.74,y,z-5.96,.082,2.42,.067,0xb5aa97,12)
+    }
+   }
+   if((id+(d>0?1:0))%2===0){
+    const x=d*21,z=s+46;
+    for(let a of [-1,1]){
+     box(x,13,z+a*7,1.6,29,1.45,0xb84823);box(x,28,z+a*7,36,1.42,1.2,0xd45725);
+     box(x,27.1,z+a*7,35,.13,.18,0xffc97e,1);
+     box(x-d*4,32,z+a*7,.74,9,.7,0xa34522);
+     box(x-d*4,36.7,z+a*7,.48,.42,.47,0xff2010,1);
+     for(let sign of [-1,1])q([x-d*4,36,z+a*7],[x-d*4,36.25,z+a*7],[x+sign*17,28.45,z+a*7],[x+sign*17,28.2,z+a*7],0xb6b6a5)
+    }
+    box(x,26,z,2,2,17,0xc84728);box(x-d*9,26,z,4,2.65,8,0x586978);
+    box(x-d*9,26,z-4.1,3.5,1.55,.15,0xffd398,1);
+   }
+  }
+ }
+ if(route===3){
+  for(let z=s+8;z<s+96;z+=24){
+   const c=(z-8)%48?0xfe388b:0x28efff;
+   for(let j=0;j<18;j++){
+    const v=(i,r,Z)=>[cos(i*Math.PI/18)*r,sin(i*Math.PI/18)*r*1.3,Z];
+    for(let [r,R,Z,color,mat] of [[9,9.7,z,0x293043,12],[9.12,9.29,z-.06,c,1]])
+     q(v(j,r,Z),v(j,R,Z),v(j+1,R,Z),v(j+1,r,Z),color,mat)
+   }
+   for(let d of [-1,1]){box(8.54*d,.98,z, .05,.08,24,c,1);m.glow(8.48*d,1,z,4,2,c)}
+  }
+ }
+}
+
+;
 const sin=Math.sin,cos=Math.cos,clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
 function random(seed){return ()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296)}
 const lengthM=4800,track=[],segments=new Map();
-function angle(z){return .237*sin((z-140)*.0052)+.113*sin(.011*z+.6)+.12*sin(.0027*z)}
+function angle(z){
+ if(route===1)return .24*sin(.009*z)+.092*sin(.019*z+.7);
+ if(route===2)return .18*sin(.003*z)+.085*cos(.006*z);
+ if(route===3)return .285*cos(.008*z)+.054*sin(.016*z);
+ return .237*sin((z-140)*.0052)+.113*sin(.011*z+.6)+.12*sin(.0027*z)}
 function curve(z){return (angle(z+1)-angle(z-1))*.5}
-function inside(z){return (z>=864&&z<1344)||(z>=3456&&z<3840)}
-function tunnelMix(z){return clamp(Math.max(Math.min(z-864,1344-z),Math.min(z-3456,3840-z))*.08+.5)}
+function inside(z){return routes[route][2].some(([a,b])=>z>=a&&z<b)}
+function tunnelMix(z){return clamp(Math.max(...routes[route][2].map(([a,b])=>Math.min(z-a,b-z)))*.08+.5)}
 function point(x,y,s){
  const i=Math.floor(s),k=s-i,a=track[i],b=track[i+1];
  return [a[0]+k*(b[0]-a[0])+x*a[2],y,a[1]+k*(b[1]-a[1])-x*a[3]]
@@ -1459,10 +1582,13 @@ function roadInit(){
   x+=sin(a);z+=cos(a);
  }
 }
-function atlasTexture(){
+let atlasTex;function atlasTexture(){
  const canvas=document.createElement('canvas');canvas.width=canvas.height=2048;
  const ctx=canvas.getContext('2d');
  const labels=[['临港新城','LINGANG CITY'],['跨海大桥','BAY BRIDGE'],['海底隧道','HARBOR TUNNEL'],['滨海大道','COASTAL ROAD'],['金融中心','FINANCIAL DIST.'],['东部港区','EAST PORT'],['终 点','FINISH'],['雨夜极速','RAINLINE']];
+ if(route===1){labels[0]=['雾松山道','PINE RIDGE'];labels[3]=['连续弯道','WINDING ROAD']}
+ if(route===2)labels[5]=['赤湾货港','RED BAY PORT'];
+ if(route===3)labels[4]=['星环大道','NOVA AVENUE'];
  for(let i=0;i<8;i++){
   ctx.save();ctx.translate(i%2*1024,Math.floor(i/2)*512);
   ctx.fillStyle=i===6?'#b33217':i%2?'#075b64':'#065143';ctx.fillRect(0,0,1024,512);
@@ -1475,10 +1601,10 @@ function atlasTexture(){
   ctx.font='bold 55px Arial';ctx.fillText(i===6?'4.8 km':'S 07',512,400);
   ctx.restore()
  }
- texture(2,canvas)
+ if(atlasTex)gl.deleteTexture(atlasTex);atlasTex=texture(2,canvas)
 }
 function segment(id){
- const m=new Mesh(true),s=id*96,rand=random(id+914),both=[-1,1],t=inside(s+1),bridge=s<672||(s>=2016&&s<2976)||s>=4032;
+ const m=new Mesh(true),s=id*96,rand=random(id+914),both=[-1,1],t=inside(s+1),bridge=!route&&(s<672||(s>=2016&&s<2976)||s>=4032);
  const box=(...a)=>m.box(...a),quad=(...a)=>m.quad(...a),glow=(...a)=>m.glow(...a);
  const metal=0x535f69,dark=0x15222c;
  function wall(x,y,z,h,l,c,mat=0){
@@ -1577,7 +1703,8 @@ function segment(id){
    box(0,24,z,20,1.6,1.62,0x64788b,12);
    box(0,23.28,z-1,20,.084,.1,0x5ae6ff,1)
   }
-  if(!bridge){
+  if(route)decor(id,m,rand);
+  if(!bridge&&(route===0||route===3)){
    for(const d of both)for(let j=0;j<4;j++){
     let z=s+24*j,w=14+rand()*14,x=(20+rand()*19)*d,h=19+rand()*85;
     let color=[0x122532,0x141f2c,0x243747,0x192a34][j];
@@ -1592,8 +1719,8 @@ function segment(id){
    const z=s+(id===50?0:26);
    for(let d of both){
     box(d*9.32,4,z,.36,8.5,.37,metal,12);
-    const i=id===50?6:([8,34].includes(id)?2:bridge?1:id<20?4:5);
-    const idx=d<0?i:id===50?7:i===2?3:i===1?0:3;
+    const i=id===50?6:route?route===1?0:route===2?5:4:([8,34].includes(id)?2:bridge?1:id<20?4:5);
+    const idx=d<0?i:id===50?7:i===2?3:i===1?0:route===2?5:route===3?4:3;
     let u=idx%2*.5,v=Math.floor(idx/2)*.25;
     let x=d*3.7;
     box(x,6.64,z,7.08,3.55,.24,dark);
@@ -1627,14 +1754,14 @@ void main(){
  for(int i=0;i<4;i++){
   vec2 p=vec2(i%2,i/2)*2.-1.;
   vec3 c=texture(scene,uv+p/res).rgb;
-  s+=max(c-.49,vec3(0.))*.5;
+  s+=max(c-.63,vec3(0.))*.43;
  }
  frag=vec4(s,1.);
 }`);
 const post=shader(screenVS,`
 in vec2 uv;out vec4 frag;
 uniform sampler2D scene,noiseMap,bloom,mirror;
-uniform float glass,searchlight,time,aspect,rain,tun,phase,speed,wipe,hit,quality,showMirror,spray;
+uniform float daylight,glass,searchlight,time,aspect,rain,tun,phase,speed,wipe,hit,quality,showMirror,spray;
 uniform vec2 res;
 vec3 droplets(vec2 p,float density,float scale,float age,float t){
  vec2 cell=p*scale;
@@ -1688,7 +1815,7 @@ void main(){
   c=(c*2.+texture(scene,q-dir*motion).rgb+texture(scene,q-dir*motion*2.).rgb)*.25;
  }
  vec3 bloomC=glow(q);
- c+=bloomC*1.08;
+ c+=bloomC*(.84-.58*daylight);
  c+=vec3(.34,.55,.69)*(.01+.05*wet+spray*.145);
  float streak=0.;
  if(wet>.0){
@@ -1706,7 +1833,9 @@ void main(){
  c+=max(0.,-drop.y)*(.4+bloomC*2.1)+drop.z*.033;
  c=mix(c,vec3(.012,.018,.024)+.093*smoothstep(-.004,.0,blade),1.-smoothstep(-.0006,.00065,blade));
  c*=1.-.65*dot(dir,dir);
- c=(c-.145)*1.105+.145;
+ c=(c-.145)*1.07+.145;
+ vec3 excess=max(c-.71,vec3(0.));
+ c=min(c,vec3(.71))+.29*excess/(excess+.29);
  c+=vec3(.56,.05,.015)*hit*dot(dir,dir);
  if(showMirror>.5){
   vec2 local=(uv-vec2(.72,.875))*vec2(aspect,1.);
@@ -1750,7 +1879,7 @@ function world(dst,env,reverse,reflection){
   camera[0]-=gap*sin(dir);camera[2]-=gap*cos(dir);camera[1]=garage?1.65:2.68;
  }else if(!reverse&&viewMode===1){camera[1]=.95;camera[0]+=sin(dir);camera[2]+=cos(dir)}
  const focal=reverse?1.93:(outer?.86:1.017)-Math.abs(car.speed)*.00113;
- const values={sun,twilight,mist,lamps:reverse||garage?0:[0,1,2.25][lights],cam:camera,view:[cos(dir),sin(dir)],rot:[cos(roll),sin(roll)],res:[dst.w,dst.h],
+ const values={region:route,sun,twilight,mist,lamps:reverse||garage?0:[0,1,2.25][lights],cam:camera,view:[cos(dir),sin(dir)],rot:[cos(roll),sin(roll)],res:[dst.w,dst.h],
   aspect:reverse?4:main.w/main.h,focal,hor:reverse?.49:outer?(garage?.655:.697):.574-focal*car.pitch+car.hit*.013*sin(time*47),
   flip:reflection?-1:1,flash:env.flash,time,rain,tun:env.tunnel,back:reverse?1:0};
  dst.bind();gl.clear(gl.DEPTH_BUFFER_BIT);gl.disable(gl.DEPTH_TEST);
@@ -1768,6 +1897,10 @@ function world(dst,env,reverse,reflection){
     if(pass&&car.slip>.45&&Math.abs(car.side)>2.1)smoke.draw(2)
    }
    if(garage){prog.set({model:identity});return}
+   if(online&&Math.abs(remoteCar.s-z)<450){
+    const p=point(remoteCar.x,0,remoteCar.s),a=angle(remoteCar.s)+remoteCar.heading;
+    prog.set({model:[p[0],p[2],cos(a),sin(a)]});meshes[remoteCar.style].draw(pass)
+   }
    if(!reverse&&heat>=5&&env.tunnel<.01&&!inside(z+36)){
     const h=point(sin(time)*5,0,z+36);
     prog.set({model:[h[0],h[2],cos(dir),sin(dir)]});heli.draw(pass);
@@ -1791,7 +1924,8 @@ function world(dst,env,reverse,reflection){
 function render(env){
  getSegments(car.s);
  shadowData.fill(-2000);let idx=0;
- if(viewMode>=2){shadowData.set([car.x,car.s,0,0]);idx=4}
+ if(online){shadowData.set([remoteCar.x,remoteCar.s,0,0],4);idx=8}
+ if(viewMode>=2){shadowData.set([car.x,car.s,0,0]);idx=online?8:4}
  for(let v of traffic){
   if(Math.abs(v.s-car.s)>450)continue;
   const p=point(v.x,0,v.s),a=angle(v.s);
@@ -1806,7 +1940,7 @@ function render(env){
  gl.disable(gl.DEPTH_TEST);gl.bindVertexArray(null);
  lightBuffer.bind();bloomShader.use();bloomShader.set({res:[main.w,main.h]});gl.drawArrays(gl.TRIANGLES,0,3);lightBuffer.mips();
  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,main.w,main.h);
- post.use();post.set({glass:!viewMode&&!look?1:0,searchlight:heat>=5&&!env.tunnel?1:0,time,aspect:main.w/main.h,rain:garage?0:rain,tun:env.tunnel,phase,hit:car.hit,speed:Math.abs(car.speed)*.011,
+ post.use();post.set({daylight:Math.max(sun,twilight*.55,mist*.72),glass:!viewMode&&!look?1:0,searchlight:heat>=5&&!env.tunnel?1:0,time,aspect:main.w/main.h,rain:garage?0:rain,tun:env.tunnel,phase,hit:car.hit,speed:Math.abs(car.speed)*.011,
   wipe:wipers?1:0,quality:quality>0?1:0,showMirror:mirrors&&state==='drive'&&!viewMode&&!look?1:0,spray,res:[main.w,main.h]});
  gl.drawArrays(gl.TRIANGLES,0,3)
 }
@@ -1835,8 +1969,7 @@ function configure(){
  if(heroCar){gl.deleteBuffer(heroCar.buf);gl.deleteVertexArray(heroCar.vao)}
  heroCar=m.build();document.body.style.setProperty('--led',led[p[9]]);
 }
-function clubInit(){
- configure();
+function buildRoom(){
  const m=new Mesh(true),b=(...a)=>m.box(...a);
  m.quad([-14,0,-14],[14,0,-14],[14,0,14],[-14,0,14],0,4,[[-14,-14],[14,-14],[14,14],[-14,14]]);
  b(0,5.2,0,26,.4,26,0x303644);
@@ -1851,6 +1984,9 @@ function clubInit(){
   b(d*1.79,.012,0,.065,.01,6.2,0x8aafbe,1)
  }
  room=m.build();
+}
+function clubInit(){
+ configure();buildRoom();
  const heliBody=new Mesh();
  heliBody.box(0,10.7,0,2.5,1.89,4.6,0x384658,2);
  heliBody.box(0,10.84,-2.3,2.14,1.26,.68,0x293b49,3);
@@ -1906,6 +2042,7 @@ function resetRun(){
  resetTraffic();hits=passes=elapsed=peak=spray=0;lastHit=-5;started=false;
  time=phase=flash=ignition=heat=score=combo=chain=slow=escapeTime=trap=signal=earned=look=viewMode=0;
  rank=4;replay=-1;tape=[];blockAt=0;fuel=nos=100;storm=8.5;thunderAt=-1;
+ if(online){traffic=[];return}
  if(mode===2){
   traffic=traffic.filter(v=>v.s>100);
   [-5.55,-1.85,5.55].forEach((x,i)=>traffic.push({x,s:1,speed:0,rival:true,style:i+1,target:x,max:47+4*i}))
@@ -2052,10 +2189,10 @@ function overlay(){
  if(state==='drive'||state==='replay'){
   if(heat>=3){const g=c.createLinearGradient(0,0,0,185);g.addColorStop(0,sin(time*12)>0?'#ff002957':'#1452ff73');g.addColorStop(1,'#080f1a00');c.fillStyle=g;c.fillRect(0,0,1600,185)}
   c.fillStyle='#04111ddb';c.fillRect(45,704,325,138);
-  draw(modes[mode]+'    /    '+Math.floor(score)+' 分',64,733,19,accent);
+  draw((online?'双人冲刺':modes[mode])+'    /    '+Math.floor(score)+' 分',64,733,19,accent);
   draw((car.ev?'电量 ':'燃油 ')+Math.ceil(fuel)+'%     NOS '+Math.ceil(nos)+'%     车损 '+Math.ceil(car.damage)+'%',64,765,16);
   draw(['关灯','近光','远光'][lights]+'   '+(signal===2?'双闪':signal?signal<0?'左转':'右转':'')+'   续航 '+(fuel/13.5).toFixed(1)+' km',64,793,16);
-  draw(mode===2?'排名 '+rank+' / 4':mode===3?'剩余 '+Math.ceil(90-elapsed)+' s   连击 ×'+combo:heat>=3?'追击 '+heat+'  '+(trap?'截停 '+trap.toFixed(1):'脱逃 '+escapeTime.toFixed(1))+' / 4 s':'警戒 '+heat+' / 5',64,823,18,'#ffbb72');
+  draw(online?duelGap():mode===2?'排名 '+rank+' / 4':mode===3?'剩余 '+Math.ceil(90-elapsed)+' s   连击 ×'+combo:heat>=3?'追击 '+heat+'  '+(trap?'截停 '+trap.toFixed(1):'脱逃 '+escapeTime.toFixed(1))+' / 4 s':'警戒 '+heat+' / 5',64,823,18,'#ffbb72');
   if(viewMode||look)draw(Math.round(Math.abs(car.speed)*3.6)+' km/h    '+(car.gear<0?'R':car.gear),1250,817,36);
   if(replay>=0)draw('●   REPLAY   /   B 退出',701,98,20,'#ff705e');
   else if(slow>0)draw('SLOW MOTION',710,168);
@@ -2067,6 +2204,7 @@ function overlay(){
  c.restore()
 }
 function setupUI(){
+ initDuelUI();
  button('mode',()=>{mode=(mode+1)%4;goHome()});
  button('shop',garageOpen);button('leave',goHome);button('home',goHome);
  button('prev',()=>{chosen=(chosen+5)%6;garageUI()});button('next',()=>{chosen=(chosen+1)%6;garageUI()});
@@ -2081,6 +2219,175 @@ function setupUI(){
  button('sun',()=>{clockMode=(clockMode+1)%5;options()});
  button('help',()=>$('guide').showModal());button('dismiss',()=>$('guide').close());
  button('review',playback)
+}
+
+;
+// A direct, two-player time trial. No account, server-side saves, or voice capture.
+let online=false,startAt=0,duel=null,remoteCar={s:0,x:-1.85,heading:0,style:1};
+const duelTime=()=>Math.max(0,(performance.now()-startAt)/1000);
+function duelGap(){
+ const dx=car.s-remoteCar.s;
+ return (Math.abs(dx)<1?'并驾齐驱':(dx>0?'领先 ':'落后 ')+Math.round(Math.abs(dx))+' m')+'   ESC 退出'
+}
+function statusDuel(msg){$('duelStatus').textContent=msg}
+function closePeer(){
+ const d=duel;duel=null;
+ if(d){clearTimeout(d.timer);clearInterval(d.watch);d.pc.close()}
+}
+function leaveDuel(reason){
+ const active=online;
+ online=false;closePeer();$('duelHUD').hidden=true;
+ if($('connect').open)$('connect').close();
+ if(active)goHome();
+ if(reason)notice(reason)
+}
+function resetPair(){
+ $('pair').hidden=false;
+ $('readyUp').hidden=$('applyReply').hidden=true;
+ $('readyUp').disabled=$('createRoom').disabled=$('joinRoom').disabled=$('joinRoom').hidden=false;
+ $('received').value=$('localCode').value='';statusDuel('等待建立连接')
+}
+function lost(d){
+ if(d!==duel)return;
+ if(online&&d.myTime&&d.otherTime)duelTick(performance.now());
+ else if(online)leaveDuel('连接已断开，本局结束');
+ else{closePeer();resetPair();statusDuel('连接失败，请换到同一 Wi-Fi 后重新创建邀请。')}
+}
+function sendDuel(d,payload){
+ if(d?.ch?.readyState==='open')d.ch.send(JSON.stringify(payload))
+}
+function bindChannel(d,ch){
+ d.ch=ch;
+ ch.onopen=()=>{
+  if(d!==duel)return;
+  clearTimeout(d.timer);d.last=performance.now();
+  $('pair').hidden=true;
+  if(d.host)sendDuel(d,{type:'settings',map:route,sky:clockMode,rain:weatherMode});
+  d.watch=setInterval(()=>{
+   if(duel!==d)return;
+   if(performance.now()-d.last>16000)return lost(d);
+   sendDuel(d,{type:'ping',t:performance.now()})
+  },1200)
+ };
+ ch.onclose=ch.onerror=()=>lost(d);
+ ch.onmessage=e=>{
+  if(d!==duel||typeof e.data!=='string'||e.data.length>512)return;
+  let m;try{m=JSON.parse(e.data)}catch{return}
+  if(!m||typeof m!=='object')return;
+  d.last=performance.now();
+  if(m.type==='ping')return sendDuel(d,{type:'pong',t:m.t});
+  if(m.type==='pong'&&Number.isFinite(m.t)){d.lag=clamp((d.last-m.t)/2,0,300);return}
+  if(!online){
+   if(m.type==='settings'&&!d.host&&!d.synced){
+    if(![m.map,m.sky,m.rain].every((v,i)=>Number.isInteger(v)&&v>=0&&v<[4,5,6][i]))return lost(d);
+    loadRoute(m.map);clockMode=m.sky;weatherMode=m.rain;options();sendDuel(d,{type:'accepted'});synced(d)
+   }
+   if(m.type==='accepted'&&d.host&&!d.synced)synced(d);
+   if(m.type==='ready'&&d.synced){
+    d.other=true;statusDuel('好友已就绪　·　'+routes[route][0]);tryStart(d)
+   }
+   if(m.type==='start'&&!d.host&&d.me&&d.other)beginDuel(d,d.lag||0);
+   return
+  }
+  if(m.type==='pos'&&[m.s,m.x,m.heading,m.v].every(Number.isFinite)){
+   d.next={s:clamp(m.s,-64,4800),x:clamp(m.x,-7.61,7.61),heading:clamp(m.heading,-3.15,3.15),v:clamp(m.v,-40,145),at:d.last}
+  }
+  if(m.type==='finish'&&Number.isFinite(m.t)&&m.t>=0&&!d.otherTime){d.otherTime=m.t;d.deadline=d.last+30000}
+ }
+}
+function synced(d){
+ d.synced=true;$('readyUp').hidden=false;statusDuel('已连接　·　'+routes[route][0]+'　·　双方准备后发车');
+ sendDuel(d,{type:'ping',t:performance.now()})
+}
+function tryStart(d){
+ if(!online&&d.host&&d.me&&d.other){sendDuel(d,{type:'start'});beginDuel(d,0)}
+}
+function beginDuel(d,delay){
+ online=true;$('connect').close();resetRun();state='drive';started=true;
+ car.x=d.host?-1.85:1.85;remoteCar={s:0,x:-car.x,heading:0,style:d.host?1:0};
+ startAt=performance.now()+3500-delay;d.sent=0;accum=0;keys.clear();frameTime=performance.now();menu();$('duelHUD').hidden=false
+}
+function crossLine(){
+ const d=duel;
+ if(!d.myTime){d.myTime=duelTime();d.deadline=performance.now()+30000;sendDuel(d,{type:'finish',t:d.myTime})}
+ car.s=4800;car.speed=0
+}
+function duelTick(now){
+ const d=duel;
+ if(d.next){
+  const n=d.next,k=.42;
+  remoteCar.s+=k*(clamp(n.s+n.v*clamp((now-n.at)/1000,0,.12),-64,4800)-remoteCar.s);
+  for(let key of ['x','heading'])remoteCar[key]+=k*(n[key]-remoteCar[key])
+ }
+ if(now-d.sent>=48&&d.ch.bufferedAmount<8192){
+  d.sent=now;sendDuel(d,{type:'pos',s:car.s,x:car.x,heading:car.heading,v:car.speed})
+ }
+ const t=startAt-now;
+ $('duelHUD').textContent=t>0?routes[route][0]+'　'+Math.ceil(t/1000):d.myTime?'已冲线　等待好友':d.otherTime?'好友已冲线　剩余 '+Math.max(0,Math.ceil((d.deadline-now)/1000))+' 秒':t> -1000?'出发！':duelGap();
+ if(d.myTime&&d.otherTime||now>d.deadline){
+  const a=d.myTime||Infinity,b=d.otherTime||Infinity;
+  online=false;state='finish';outcome=a===b?'平局':a<b?'双人冲刺 · 胜利':'双人冲刺 · 惜败';
+  closePeer();$('duelHUD').hidden=true;menu();
+  $('details').textContent='我方 '+(d.myTime?format(a):'未完赛')+'　 /　好友 '+(d.otherTime?format(b):'未完赛');
+  $('launch').hidden=true;$('review').hidden=true
+ }
+}
+async function signalDuel(action){
+ const input=$('received').value.replace(/\s/g,'');
+ try{
+  let desc;
+  if(action!=='create'){
+   if(!input.startsWith('RL3-'))throw Error();
+   desc=JSON.parse(atob(input.slice(4)));
+   if(desc.type!==(action==='join'?'offer':'answer')||typeof desc.sdp!=='string'||!desc.sdp.includes('m=application')||/m=(audio|video)/.test(desc.sdp))throw Error()
+  }
+  if(action==='reply'){
+   if(!duel?.host)return;
+   await duel.pc.setRemoteDescription(desc);statusDuel('正在连接…');return
+  }
+  closePeer();
+  $('createRoom').disabled=$('joinRoom').disabled=true;
+  statusDuel('正在收集连接信息…');
+  const pc=new RTCPeerConnection({iceServers:$('internet').checked?[{urls:'stun:stun.l.google.com:19302'}]:[]});
+  const d=duel={pc,host:action==='create'};
+  d.timer=setTimeout(()=>lost(d),120000);
+  pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed')lost(d)};
+  if(d.host)bindChannel(d,pc.createDataChannel('rainline'));
+  else{pc.ondatachannel=e=>bindChannel(d,e.channel);await pc.setRemoteDescription(desc)}
+  await pc.setLocalDescription(d.host?await pc.createOffer():await pc.createAnswer());
+  if(pc.iceGatheringState!=='complete')await new Promise(ok=>{
+   const timer=setTimeout(ok,6500);pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete'){clearTimeout(timer);ok()}}
+  });
+  if(duel!==d)return;
+  $('localCode').value='RL3-'+btoa(JSON.stringify(pc.localDescription.toJSON()));
+  $('received').value='';$('joinRoom').hidden=true;$('applyReply').hidden=!d.host;
+  statusDuel(d.host?'把邀请发给好友，收到回执后粘贴到上框并应用。':'请将回执发给房主，保持本页打开。')
+ }catch(err){
+  if(action!=='reply'){closePeer();resetPair()}
+  statusDuel(!window.RTCPeerConnection?'当前浏览器不支持 WebRTC':'无法建立连接，请检查连接码是否完整、双方是否使用同一版本。')
+ }
+}
+function initDuelUI(){
+ loadRoute(0);
+ button('route',()=>{
+  $('catalog').replaceChildren();
+  routes.forEach(([name,info],i)=>{
+   const b=document.createElement('button');b.style.setProperty('--tone',['#5dece1','#89ce88','#ff925e','#e879ff'][i]);
+   b.innerHTML='<b>0'+(i+1)+'　'+name+'</b>4.80 km<span>'+info+'</span>';
+   if(route===i)b.className='current';
+   b.onclick=()=>{loadRoute(i);goHome();$('tracks').close()};$('catalog').appendChild(b)
+  });$('tracks').showModal()
+ });
+ button('backTrack',()=>$('tracks').close());
+ button('network',()=>{
+  resetPair();$('raceBrief').textContent='房主赛道 · '+routes[route][0]+'　4.8 km 无车流竞速，双方可穿过彼此。首人冲线后限时 30 秒，Esc 退出。';
+  $('connect').showModal()
+ });
+ $('connect').oncancel=e=>{e.preventDefault();leaveDuel()};
+ button('disconnect',()=>leaveDuel());
+ button('createRoom',()=>signalDuel('create'));button('joinRoom',()=>signalDuel('join'));button('applyReply',()=>signalDuel('reply'));
+ $('copyCode').onclick=async()=>{if(!$('localCode').value)return;try{await navigator.clipboard.writeText($('localCode').value);statusDuel('已复制，请私发给好友')}catch{$('localCode').select();statusDuel('已选中，请按 ⌘C 或 Ctrl+C 复制')}};
+ button('readyUp',()=>{const d=duel;if(!d?.synced)return;audio.start();d.me=true;$('readyUp').disabled=true;statusDuel('等待好友准备…');sendDuel(d,{type:'ready'});tryStart(d)})
 }
 
 ;
@@ -2099,11 +2406,13 @@ function resetTraffic(){
 }
 const delta=1/120;
 function drive(input){
+ if(online&&(performance.now()<startAt||duel.myTime))return;
  if(ignition>0){ignition-=delta;car.rpm=900+6500*sin(Math.PI*clamp(ignition/1.2));return}
  car.boost=!!input.boost&&nos>0&&input.gas&&car.speed>3;
  const prior=car.hit;
  car.step(delta,input,{curve:curve(car.s),grade:0,half:8.58},rain);
  if(car.s< -64){car.s=-64;car.speed=Math.max(car.speed,0)}
+ if(online){started=true;elapsed=duelTime();peak=Math.max(peak,car.speed);if(car.boost)nos=Math.max(0,nos-16*delta);if(car.s>=4800)crossLine();return}
  if(!started&&Math.abs(car.speed)>.1){started=true;$('hint').hidden=true}
  if(!started)return;
  elapsed+=delta;spray*=.992;
@@ -2142,7 +2451,9 @@ function total(){return elapsed}
 function record(){try{return Number(localStorage.getItem('rainline.v2.best'))||0}catch{return 0}}
 function storeBest(){try{if(!record()||record()>total())localStorage.setItem('rainline.v2.best',total())}catch{}}
 function menu(){
+ $("launch").hidden=false;
  const paused=state==='pause',done=state==='finish',playing=state==='drive';
+ $('route').hidden=$('network').hidden=state!=='home';
  $('menu').hidden=playing;$('stats').hidden=!playing;$('again').hidden=!paused;
  $('hint').hidden=!playing||started;
  $('view').style.cursor=playing?'none':'default';$('dash').style.cursor=$('view').style.cursor;
@@ -2173,7 +2484,7 @@ function launch(reset=false){
  }
  state='drive';audio.start();menu();accum=0;frameTime=measure=performance.now();frames=0;document.activeElement.blur()
 }
-function pause(){if(state==='drive'){state='pause';menu()}}
+function pause(){keys.clear();if(online)return;if(state==='drive'){state='pause';menu()}}
 function notice(t){clearTimeout(noticeTimer);$('notice').textContent=t;$('notice').hidden=false;noticeTimer=setTimeout(()=>$('notice').hidden=true,1500)}
 function resize(){
  const dpr=window.devicePixelRatio||1;
@@ -2195,7 +2506,8 @@ addEventListener('blur',pause);document.addEventListener('visibilitychange',()=>
 addEventListener('keydown',e=>{
  if(!ready||e.metaKey||e.altKey||e.ctrlKey)return;
  const k=e.code;
- if($('guide').open)return;
+ if($('guide').open||$('connect').open||$('tracks').open)return;
+ if(online&&['KeyR','KeyB','KeyP','Escape'].includes(k)){if(k==='Escape')leaveDuel('已退出对战');return}
  if(garage){if(k==='Escape')goHome();return}
  if(k==='KeyB'&&state!=='home'&&!e.repeat){playback();return}
  if(state==='replay'){if(k==='Escape')playback();return}
@@ -2222,13 +2534,14 @@ addEventListener('keyup',e=>keys.delete(e.code));
 function updateHud(){
  let z=car.s;
  $('clock').textContent=format(total());$('distance').textContent=(Math.max(0,z)*.001).toFixed(2)+' km';
- $('section').textContent=z<864?'跨海大桥':z<1344?'海底隧道':z<2016?'临港新城':z<2976?'滨海大道':z<3456?'金融中心':z<3840?'东港隧道':'东部港区';
+ $('section').textContent=route?routes[route][0]:z<864?'跨海大桥':z<1344?'海底隧道':z<2016?'临港新城':z<2976?'滨海大道':z<3456?'金融中心':z<3840?'东港隧道':'东部港区';
  $('rail').firstElementChild.style.width=clamp(z/4800)*100+'%'
 }
 function tick(now){
  if(document.hidden){frameTime=now;requestAnimationFrame(tick);return}
  let dt=clamp((now-frameTime)*.001,0,.12);
- const play=state==='drive';
+ let play=state==='drive';
+ if(online){duelTick(now);play=state==="drive"}
  if(play&&slow>0){slow-=dt;dt*=.4}
  if(state==='replay'){
   replay+=dt*.72;
@@ -2248,13 +2561,13 @@ function tick(now){
  }
  const tunnel=tunnelMix(car.s);
  if(play||state==='home'){
-  time+=dt;
+  if(online)time=duelTime();else time+=dt;
   if(wipers&&rain>.1&&tunnel<.99||phase>0){
    phase+=dt*(.37+.38*rain+.0016*Math.abs(car.speed));
    if(phase>=1)phase=wipers&&rain>.1&&tunnel<.99?phase%1:0
   }
   flash*=Math.exp(-dt*9);
-  if(time>storm){if(!tunnel&&rain>.5&&[0,4].includes(weatherMode)){flash=.8;thunderAt=time+1.16}storm=time+12+Math.random()*15}
+  if(!online&&time>storm){if(!tunnel&&rain>.5&&[0,4].includes(weatherMode)){flash=.8;thunderAt=time+1.16}storm=time+12+Math.random()*15}
   if(time>=thunderAt&&thunderAt>0){if(play)audio.thunder();thunderAt=-1}
  }
  const env={tunnel,time,flash,light:.5+.5*cos(car.s*2*Math.PI/(tunnel?8:32)),brake:car.braking};
