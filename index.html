@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no"><title>RAINLINE 5.1.1 · 雨线极速</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no"><title>RAINLINE 5.2 · 雨线极速</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#03090e;color:#f6fbff;font:500 15px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;user-select:none;overflow:hidden}
 canvas,#menu,#loading{position:fixed;inset:0;width:100%;height:100%;display:block}
@@ -99,7 +99,7 @@ kbd{display:inline-block;padding:.28em .47em;margin-right:.42em;border:1px solid
 <div id="stats" hidden><div id="clock">00:00.000</div><div id="track"><span id="section"></span><span id="distance"></span></div><div id="rail"><i></i></div></div>
 <div id="hint" hidden>按住 <kbd>W</kbd> 起步</div>
 <div id="menu">
-<footer><i class="logo"></i><b>RAINLINE &nbsp; / &nbsp; GT 5.1.1</b></footer>
+<footer><i class="logo"></i><b>RAINLINE &nbsp; / &nbsp; GT 5.2</b></footer>
 <div id="options"><button id="sun"></button><select id="weather" aria-label="天气"><option>动态天气</option><option>晴天</option><option>小雨</option><option>暴雨</option><option>雷暴</option><option>浓雾</option><option>阴天</option><option>雨天</option></select><button id="graphics"></button><button id="sound"></button><button id="fullscreen">全屏 ↗</button></div>
 <div id="hero">
 <div id="tag">NIGHT RUN &nbsp; / &nbsp; 01</div>
@@ -141,13 +141,65 @@ class Vehicle {
     this.wheels = Array.from({length:4},()=>({z:0, v:0, ground:null, load:0, slip:0}));
   }
 
-  collide(strength) {
-    const f = Math.min(1,Math.max(0,strength));
-    this.hit = Math.max(this.hit, f);
-    this.speed *= 1 - .58*f;
-    this.side *= 1 - .7*f;
-    this.yaw *= 1 - .65*f;
-    this.kick = -Math.sign(this.speed)*f;
+  // Resolve velocity along the contact normal in road coordinates.
+  // lever is the signed moment arm about the driver's center of mass.
+  impact(nx,nz,lever,other=null){
+    const c=Math.cos(this.heading),s=Math.sin(this.heading);
+    const vx=this.speed*s+this.side*c,vz=this.speed*c-this.side*s;
+    const rx=vx-(other?.lateralV||0)-(other?.laneV||0),rz=vz-(other?.speed||0);
+    const closing=rx*nx+rz*nz+this.yaw*lever;
+    if(closing<=0)return;
+    const m=this.mass||1535, inv=1/m;
+    const peerInv=other?1/(other.mass||[1280,1610,1760,1420,1800,0,1310,1780,1355,1440][other.style]||1500):0;
+    const inertia=m*1.85;
+    const elasticity=closing<1?0:other ? .21 : .135;
+    const impulse=(1+elasticity)*closing/(inv+peerInv+lever*lever/inertia);
+    const friction=Math.max(-.23*impulse,Math.min(.23*impulse,(rz*nx-rx*nz)/(inv+peerInv)));
+    const jx=impulse*nx-friction*nz,jz=impulse*nz+friction*nx;
+    this.speed-=(jx*s+jz*c)*inv;
+    this.side-=(jx*c-jz*s)*inv;
+    this.yaw=Math.max(-2.1,Math.min(2.1,this.yaw-impulse*lever/inertia));
+    if(other){
+      other.speed+=jz*peerInv;
+      other.lateralV=(other.lateralV||0)+jx*peerInv;
+    }
+    const f=Math.min(1,Math.hypot(jx,jz)*inv/13);
+    this.hit=Math.max(this.hit,f);
+    if(f>.08)this.kick=-Math.sign(jz*c+jx*s)*f;
+    if(f>.2)this.slide=this.slideHold=0;
+  }
+
+  wall(half){
+    const a=Math.abs(Math.cos(this.heading)),b=Math.abs(Math.sin(this.heading));
+    const width=this.halfWidth||.96,length=this.halfLength||2.16;
+    const edge=half-width*a-length*b;
+    if(Math.abs(this.x)<=edge)return;
+    const d=Math.sign(this.x);
+    this.x=d*edge;
+    const arm=Math.sign(Math.sin(2*this.heading))*(length*a-width*b)*Math.min(1,b*7)*Math.min(1,a*7);
+    this.impact(d,0,arm);
+  }
+
+  // Separating axes of the rotated player footprint and road-aligned opponent.
+  vehicleContact(v){
+    const x=v.x-this.x,z=v.s-this.s;
+    if(Math.abs(z)>5.3||Math.abs(x)>3.8)return;
+    const c=Math.cos(this.heading),s=Math.sin(this.heading);
+    const w=this.halfWidth||.96,l=this.halfLength||2.16;
+    const ow=v.block?1.465:v.style>=6?1:.94,ol=v.block ? .265:v.style===7?2.36:2.15;
+    let depth=Infinity,nx=0,nz=0;
+    for(const [a,b] of [[1,0],[0,1],[c,-s],[s,c]]){
+      const dist=x*a+z*b;
+      const overlap=w*Math.abs(c*a-s*b)+l*Math.abs(s*a+c*b)+ow*Math.abs(a)+ol*Math.abs(b)-Math.abs(dist);
+      if(overlap<=0)return;
+      if(overlap<depth){depth=overlap;nx=a*(dist<0?-1:1);nz=b*(dist<0?-1:1)}
+    }
+    const arm=Math.max(-1.45,Math.min(1.45,(z*nx-x*nz)*.5));
+    this.impact(nx,nz,arm,v);
+    const shift=depth*.5+.0001;
+    this.x-=nx*shift;this.s-=nz*shift;
+    v.x+=nx*shift;v.s+=nz*shift;
+    return true;
   }
 
   torque(rpm) {
@@ -230,11 +282,11 @@ class Vehicle {
     // Velocity-sensitive rack. Dampen heading error on release to make short
     // keyboard corrections possible while preserving the need to turn.
     const roadSpeed=speed2/(speed2+106);
-    this.steer=smooth(this.steer,key*(1-(this.damage||0)*.003),key===0?11:(9-3*roadSpeed));
-    const maxAy=grip*g*1.15;
+    this.steer=smooth(this.steer,key*(1-(this.damage||0)*.003),key===0?16:(14-4.5*roadSpeed));
+    const maxAy=grip*g*1.24;
     const assist=(1-Math.abs(this.steer))*(1-hand)*speed2/(speed2+39);
-    const command=clamp(this.steer-assist*clamp(this.heading*u*1.48/maxAy,-.58,.58),-1,1);
-    const gain=maxAy/(speed2+L*maxAy/.55);
+    const command=clamp(this.steer*(1.23-.23*Math.abs(this.steer))-assist*clamp(this.heading*u*1.48/maxAy,-.58,.58),-1,1);
+    const gain=maxAy/(speed2+L*maxAy/.66);
     const desiredYaw=u*gain*command;
     const yawError=desiredYaw-r;
     const axleAngle=Math.atan(L*gain*command);
@@ -342,31 +394,12 @@ class Vehicle {
     const c=Math.cos(this.heading), si=Math.sin(this.heading);
     const ds=(next*c-this.side*si)/Math.max(.5,1-road.curve*this.x);
     let dx=next*si+this.side*c;
-    if(u>4){
-      const room=road.half-1.02-Math.abs(this.x);
-      const protect=clamp((2.7-room)/2.7,0,1);
-      if(dx*this.x>0&&protect>0){
-        dx*=1-.92*protect;
-        this.heading=smooth(this.heading,0,protect*8*(1-this.slide));
-        this.yaw*=Math.exp(-dt*protect*6*(1-this.slide));
-      }
-    }
     this.s+=dt*ds;
     this.x+=dt*dx;
     this.heading+=dt*(this.yaw-road.curve*ds);
     this.heading=Math.atan2(Math.sin(this.heading),Math.cos(this.heading));
 
-    const edge=Math.max(.1,road.half-.97);
-    if(Math.abs(this.x)>edge) {
-      const sign=Math.sign(this.x);
-      this.x=sign*edge;
-      if(dx*sign>0) {
-        if(Math.abs(dx)>1.15)this.collide(clamp(.035+Math.abs(dx)*.055,.04,.7));
-        this.heading=-sign*Math.sign(next)*Math.min(.052,.011+.005*Math.abs(dx));
-        this.side=-sign*Math.min(Math.abs(dx)*.18,1.8);
-        this.yaw*=.18;
-      }
-    }
+    this.wall(road.half);
     this.roll=smooth(this.roll,bank/track*1.28,26);
     this.pitch=smooth(this.pitch,(rearZ-frontZ)/L*1.65+this.kick*.028,24);
     this.heave=-.5*(frontZ+rearZ);
@@ -2320,13 +2353,13 @@ function world(dst,env,reverse,reflection){
  const z=car.s,roll=car.roll*.63,outer=!reverse&&viewMode>=2, orbit=garage?.78+orbitOffset+time*.23:0;
  const dir=angle(z)+(reverse?Math.PI+car.heading:outer?orbit+.13*car.heading:car.heading+look);
  const gap=garage?4.85:5.05;
- const camera=point(car.x,1.205+car.heave+car.hit*.031*sin(time*86),z);
+ const camera=point(car.x,1.205+car.heave+car.hit*.05*sin(time*86),z);
  if(outer){
   camera[0]-=gap*sin(dir);camera[2]-=gap*cos(dir);camera[1]=garage?1.38:1.96;
  }else if(!reverse&&viewMode===1){camera[1]=.95;camera[0]+=sin(dir);camera[2]+=cos(dir)}
  const focal=reverse?1.93:(outer?.86:1.017)-Math.abs(car.speed)*.00113;
  const values={cloudCover:garage?0:weatherMode===6?1:rain*.83,region:route,sun,twilight,mist,lamps:reverse||garage?0:[0,1,2.25][lights],cam:camera,view:[cos(dir),sin(dir)],rot:[cos(roll),sin(roll)],res:[dst.w,dst.h],
-  aspect:reverse?4:main.w/main.h,focal,hor:reverse?.49:outer?(garage?.655:.697):.574-focal*car.pitch+car.hit*.013*sin(time*47),
+  aspect:reverse?4:main.w/main.h,focal,hor:reverse?.49:outer?(garage?.655:.697):.574-focal*car.pitch+car.hit*.021*sin(time*47),
   flip:reflection?-1:1,flash:env.flash,time,rain,tun:env.tunnel,back:reverse?1:0};
  dst.bind();gl.clear(gl.DEPTH_BUFFER_BIT);gl.disable(gl.DEPTH_TEST);
  background.use();background.set(values);gl.bindVertexArray(null);gl.drawArrays(gl.TRIANGLES,0,3);
@@ -2413,7 +2446,7 @@ let mode=0,garage=false,chosen=save.id,heroCar,room,fireMesh,turnMeshes={},beaco
 const button=(id,fn)=>$(id).onclick=()=>{fn();document.activeElement.blur()};
 function configure(){
  const i=garage?chosen:save.id,[name,cat,top,cost,mass,power,voice,roof,style]=fleet[i],p=save.parts[i];
- Object.assign(car,{mass,voice,ev:i===4,grip:[1.04,1,.94,1.05,1.07,1.11,1.14,1.12,1.24,1.21][i]+p[3]*.055+p[8]*.035,power:power*(1+p[0]*.15),turbo:p[1]*.18,final:330/top,brakes:1+p[4]*.13,height:-p[5]*.034});
+ Object.assign(car,{halfWidth:i>=6?1:.94,halfLength:i===7?2.36:2.15,mass,voice,ev:i===4,grip:[1.04,1,.94,1.05,1.07,1.11,1.14,1.12,1.24,1.21][i]+p[3]*.055+p[8]*.035,power:power*(1+p[0]*.15),turbo:p[1]*.18,final:330/top,brakes:1+p[4]*.13,height:-p[5]*.034});
  let m=new Mesh();(i===9?makeGT:i>=6?makeHyper:makeCar)(m,style,{roof,paint:paints[p[6]],alloy:[0xbccedf,0x352f34,0xca9451][p[7]],spokes:5+p[7]*2,wing:!!p[8]});
  if(p[5])m.box(0,.134,0,1.84,.085,1.94,0x121722);
  if(heroCar){heroCar.disposeGT?.();gl.deleteBuffer(heroCar.buf);gl.deleteVertexArray(heroCar.vao)}
@@ -2514,8 +2547,8 @@ function finish(label,win=false){
  save.best[mode]=Math.max(score|0,save.best[mode]);persist();menu()
 }
 function contact(force){
- if(elapsed-lastHit<1.1)return;
- hits++;lastHit=elapsed;combo=0;car.damage=clamp(car.damage+6+force*23,0,100);
+ if(elapsed-lastHit<.48)return;
+ hits++;lastHit=elapsed;combo=0;car.damage=clamp(car.damage+2+force*20+force*force*17,0,100);
  slow=force>.42?.34:0;notice('撞击　车损 '+Math.ceil(car.damage)+'%　 ·　B 回放')
 }
 function award(dx){
@@ -2870,27 +2903,28 @@ function drive(input){
  if(!started&&Math.abs(car.speed)>.1){started=true;$('hint').hidden=true}
  if(!started)return;
  elapsed+=delta;spray*=.992;
- for(let v of traffic)if(v.rival||v.police)aiStep(v,v.s-car.s);
  for(let v of traffic){
+  const before=v.x;
+  if(v.rival||v.police)aiStep(v,v.s-car.s);
+  v.laneV=(v.x-before)/delta;
+ }
+ for(let v of traffic){
+  if(v.lateralV){
+   v.x+=delta*v.lateralV;
+   v.lateralV*=Math.exp(-delta*2.9);
+   if(Math.abs(v.lateralV)<.01)v.lateralV=0
+  }
   v.s+=delta*v.speed;
   const dz=v.s-car.s,dx=Math.abs(v.x-car.x);
   if(dz>0&&dz<24&&dx<2.6)spray=Math.max(spray,(1-dz/24)*(1-dx/2.6)*rain);
   if(!v.rival&&!v.block&&!v.police&&Math.abs(dz)<2)v.clearance=Math.min(v.clearance??10,dx);
   if(!v.rival&&dz<-4.4&&!v.passed&&!v.block&&!v.police){v.passed=true;award(v.clearance??dx)}
-  if(v.block){if(Math.abs(dz)<2.6&&dx<2.38){car.collide(.88);v.s=-1000}continue}
-  if(Math.abs(dz)<4.13&&dx<1.76){
-   if(dz>=0&&car.speed>v.speed&&dx<1.61){
-    if(car.speed-v.speed>2.5)car.collide(clamp(.11+(car.speed-v.speed)*.015));
-    car.speed=Math.min(car.speed,v.speed);car.s=v.s-4.39
-   }else if(dz<0&&dx<1.61){
-    v.s=car.s-4.4
-   }else if(dx>=1.61){
-    car.x=v.x+Math.sign(car.x-v.x)*1.9;car.side*=.5;
-    if(elapsed-lastHit>.65)car.collide(.16)
-   }
-  }
+  if(v.block){v.mass=340;if(car.vehicleContact(v)){v.s=-1000;v.speed=v.lateralV=0}continue}
+  car.vehicleContact(v);
+  if(Math.abs(v.x)>7.55){v.x=Math.sign(v.x)*7.55;v.lateralV=0}
  }
- if(car.hit>Math.max(.145,prior+.035)&&elapsed-lastHit>1.25){
+ car.wall(8.58);
+ if(car.hit>Math.max(.145,prior+.025)&&elapsed-lastHit>.48){
   contact(car.hit)
  }
  peak=Math.max(peak,car.speed);
