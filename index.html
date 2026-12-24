@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no"><title>RAINLINE 5.2 · 雨线极速</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no"><title>RAINLINE 5.3 · 雨线极速</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#03090e;color:#f6fbff;font:500 15px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;user-select:none;overflow:hidden}
 canvas,#menu,#loading{position:fixed;inset:0;width:100%;height:100%;display:block}
@@ -84,7 +84,8 @@ kbd{display:inline-block;padding:.28em .47em;margin-right:.42em;border:1px solid
 <div id="duelHUD" hidden></div>
 <dialog class="pit" id="tracks"><button class="close" id="backTrack">关闭 ×</button><small>RAINLINE / 赛道选择</small><h2>选择赛道</h2><div id="catalog"></div></dialog>
 <dialog class="pit" id="connect"><button class="close" id="disconnect">离开 ×</button><small>RAINLINE / 1 V 1</small><h2>双人冲刺</h2>
-<p id="raceBrief"></p><p>房主创建邀请，好友粘贴邀请并生成回执，房主粘贴回执完成连接。只与信任的好友分享，连接码可能包含网络地址。</p>
+<label style="display:block;padding:12px;background:#123744;border-radius:5px;color:#96fff2"><input type="checkbox" id="duelDamage" checked> 开启碰撞伤害（房主创建邀请前设置）</label>
+<p>双方车辆始终会碰撞。开启后，撞车或撞护栏会损伤车辆，最高 60%，影响动力和转向。关闭后只保留物理冲击。</p><p id="raceBrief"></p><p>房主创建邀请，好友粘贴邀请并生成回执，房主粘贴回执完成连接。只与信任的好友分享，连接码可能包含网络地址。</p>
 <div id="pair">
 <label><input type="checkbox" id="internet"> 跨网络尝试直连（使用 Google STUN）</label>
 <p>同一 Wi-Fi 可不勾选。跨网络时两人都勾选，无中继服务，部分网络无法连接。</p>
@@ -99,7 +100,7 @@ kbd{display:inline-block;padding:.28em .47em;margin-right:.42em;border:1px solid
 <div id="stats" hidden><div id="clock">00:00.000</div><div id="track"><span id="section"></span><span id="distance"></span></div><div id="rail"><i></i></div></div>
 <div id="hint" hidden>按住 <kbd>W</kbd> 起步</div>
 <div id="menu">
-<footer><i class="logo"></i><b>RAINLINE &nbsp; / &nbsp; GT 5.2</b></footer>
+<footer><i class="logo"></i><b>RAINLINE &nbsp; / &nbsp; GT 5.3</b></footer>
 <div id="options"><button id="sun"></button><select id="weather" aria-label="天气"><option>动态天气</option><option>晴天</option><option>小雨</option><option>暴雨</option><option>雷暴</option><option>浓雾</option><option>阴天</option><option>雨天</option></select><button id="graphics"></button><button id="sound"></button><button id="fullscreen">全屏 ↗</button></div>
 <div id="hero">
 <div id="tag">NIGHT RUN &nbsp; / &nbsp; 01</div>
@@ -2710,7 +2711,7 @@ function setupUI(){
 
 ;
 // A direct, two-player time trial. No account, server-side saves, or voice capture.
-let online=false,startAt=0,duel=null,remoteCar={s:0,x:-1.85,heading:0,style:1};
+let hostDamage=true,online=false,startAt=0,duel=null,remoteCar={s:0,x:-1.85,heading:0,style:1};
 const duelTime=()=>Math.max(0,(performance.now()-startAt)/1000);
 function duelGap(){
  const dx=car.s-remoteCar.s;
@@ -2728,7 +2729,72 @@ function leaveDuel(reason){
  if(active)goHome();
  if(reason)notice(reason)
 }
+// Host integrates the last acknowledged peer pose between ordered WebRTC updates.
+function raceRules(d){
+ $('raceBrief').textContent=routes[route][0]+'　'+(route===4?laps+' 圈 · ':'')+(lengthM/1000).toFixed(2)+' km　双人碰撞开启　·　车损'+(d.damage?'开启':'关闭')+'。首人冲线后限时 30 秒，Esc 退出。';
+}
+function duelDamage(f){
+ if(f<.145||duelTime()-lastHit<.48)return;
+ lastHit=duelTime();hits++;
+ if(duel.damage)car.damage= Math.min(60,car.damage+2+20*f+17*f*f);
+}
+function receiveImpact(d,m){
+ if(d.host||d.myTime||!Number.isSafeInteger(m.seq)||m.seq!==d.ack+1)return;
+ if(![m.x,m.s,m.vx,m.vz,m.yaw,m.force].every(Number.isFinite))return;
+ d.ack=m.seq;
+ car.x+=clamp(m.x,-3,3);car.s=clamp(car.s+clamp(m.s,-3,3),-64,lengthM);
+ const c=cos(car.heading),s=sin(car.heading),vx=clamp(m.vx,-120,120),vz=clamp(m.vz,-160,160);
+ car.speed+=vx*s+vz*c;car.side+=vx*c-vz*s;
+ car.yaw=clamp(car.yaw+clamp(m.yaw,-4.2,4.2),-2.1,2.1);
+ const f=clamp(m.force);
+ car.hit=Math.max(car.hit,f);
+ if(f>.08)car.kick=-Math.sign(vx*s+vz*c)*f;
+ if(f>.2)car.slide=car.slideHold=0;
+ car.wall(8.58);duelDamage(f);d.sent=-Infinity;
+}
+function duelContact(d){
+ const p=d.peer;
+ if(!d.host||!p||d.myTime||d.otherTime||performance.now()-p.at>240)return;
+ p.s+=p.speed*delta;p.x=clamp(p.x+p.lateralV*delta,-7.61,7.61);
+ p.heading+=p.yaw*delta;
+ const x=p.x-car.x,z=relativeS(p.s)-car.s;
+ if(Math.abs(x)>5.4||Math.abs(z)>5.4)return;
+ const c=cos(car.heading),s=sin(car.heading),h=cos(p.heading),t=sin(p.heading);
+ let depth=Infinity,nx=0,nz=0;
+ for(const [a,b] of [[c,-s],[s,c],[h,-t],[t,h]]){
+  const dist=x*a+z*b;
+  const overlap=car.halfWidth*Math.abs(c*a-s*b)+car.halfLength*Math.abs(s*a+c*b)
+      +p.w*Math.abs(h*a-t*b)+p.l*Math.abs(t*a+h*b)-Math.abs(dist);
+  if(overlap<=0)return;
+  if(overlap<depth){depth=overlap;nx=a*(dist<0?-1:1);nz=b*(dist<0?-1:1)}
+ }
+ const arm=clamp((z*nx-x*nz)*.5,-1.45,1.45);
+ const rx=car.speed*s+car.side*c-p.lateralV,rz=car.speed*c-car.side*s-p.speed;
+ const closing=rx*nx+rz*nz+(car.yaw+p.yaw)*arm;
+ const ia=1/car.mass,ib=1/p.mass;
+ const J=Math.max(0,closing)*(closing>1?1.18:1)/((ia+ib)*(1+arm*arm/1.85));
+ const T=clamp((rz*nx-rx*nz)/(ia+ib),-.22*J,.22*J);
+ const jx=nx*J-nz*T,jz=nz*J+nx*T;
+ const correction=Math.min(depth+.001,2.5)/(ia+ib);
+ const dx=nx*correction*ib,ds=nz*correction*ib;
+ car.x-=nx*correction*ia;car.s=Math.max(-64,car.s-nz*correction*ia);
+ car.speed-=(jx*s+jz*c)*ia;car.side-=(jx*c-jz*s)*ia;
+ car.yaw=clamp(car.yaw-J*arm*ia/1.85,-2.1,2.1);
+ const f=clamp(Math.hypot(jx,jz)*ia/13);
+ car.hit=Math.max(car.hit,f);
+ if(f>.08)car.kick=-Math.sign(jx*s+jz*c)*f;
+ if(f>.2)car.slide=car.slideHold=0;
+ car.wall(8.58);duelDamage(f);
+ const yaw=clamp(p.yaw-J*arm*ib/1.85,-2.1,2.1)-p.yaw;
+ p.x+=dx;p.s+=ds;p.lateralV+=jx*ib;p.speed+=jz*ib;p.yaw+=yaw;
+ if(d.next)Object.assign(d.next,{x:p.x,s:p.s,v:p.speed,vx:p.lateralV,heading:p.heading,at:performance.now(),lag:0});
+ remoteCar.s=p.s;remoteCar.x=p.x;d.sent=-Infinity;
+ sendDuel(d,{type:'impact',seq:++d.ack,x:dx,s:ds,vx:jx*ib,vz:jz*ib,yaw,force:clamp(Math.hypot(jx,jz)*ib/13)});
+}
+
 function resetPair(){
+ $('duelDamage').disabled=false;
+ $('duelDamage').checked=hostDamage;raceRules({damage:hostDamage});
  $('pair').hidden=false;
  $('readyUp').hidden=$('applyReply').hidden=true;
  $('readyUp').disabled=$('createRoom').disabled=$('joinRoom').disabled=$('joinRoom').hidden=false;
@@ -2744,12 +2810,12 @@ function sendDuel(d,payload){
  if(d?.ch?.readyState==='open')d.ch.send(JSON.stringify(payload))
 }
 function bindChannel(d,ch){
- d.ch=ch;
+ d.ch=ch;d.ack=0;d.damage=d.host?hostDamage:false;
  ch.onopen=()=>{
   if(d!==duel)return;
   clearTimeout(d.timer);d.last=performance.now();
   $('pair').hidden=true;
-  if(d.host)sendDuel(d,{type:'settings',map:route,laps,sky:clockMode,rain:weatherMode});
+  if(d.host)sendDuel(d,{type:'settings',map:route,laps,damage:d.damage,sky:clockMode,rain:weatherMode});
   d.watch=setInterval(()=>{
    if(duel!==d)return;
    if(performance.now()-d.last>16000)return lost(d);
@@ -2767,7 +2833,7 @@ function bindChannel(d,ch){
   if(!online){
    if(m.type==='settings'&&!d.host&&!d.synced){
     if(![m.map,m.sky,m.rain].every((v,i)=>Number.isInteger(v)&&v>=0&&v<[5,5,8][i]))return lost(d);
-    if(![1,3,5].includes(m.laps))return lost(d);laps=m.laps;loadRoute(m.map);clockMode=m.sky;weatherMode=m.rain;goHome();sendDuel(d,{type:'accepted'});synced(d)
+    if(typeof m.damage!=="boolean"||![1,3,5].includes(m.laps))return lost(d);d.damage=m.damage;laps=m.laps;loadRoute(m.map);clockMode=m.sky;weatherMode=m.rain;goHome();sendDuel(d,{type:'accepted'});synced(d)
    }
    if(m.type==='accepted'&&d.host&&!d.synced)synced(d);
    if(m.type==='ready'&&d.synced){
@@ -2776,13 +2842,20 @@ function bindChannel(d,ch){
    if(m.type==='start'&&!d.host&&d.me&&d.other)beginDuel(d,d.lag||0);
    return
   }
-  if(m.type==='pos'&&[m.s,m.x,m.heading,m.v].every(Number.isFinite)){
-   remoteCar.style=[0,1,2,3,6,7,8,9].includes(m.model)?m.model:1;d.next={s:clamp(m.s,-64,lengthM),x:clamp(m.x,-7.61,7.61),heading:clamp(m.heading,-3.15,3.15),v:clamp(m.v,-40,145),at:d.last}
+  if(m.type==='impact')return receiveImpact(d,m);
+  if(m.type==='pos'&&[m.s,m.x,m.heading,m.v,m.vx,m.yaw].every(Number.isFinite)){
+   if(d.host&&m.ack!==d.ack)return;
+   const id=Number.isInteger(m.id)&&fleet[m.id]?m.id:0;
+   const lag=clamp((d.lag||0)/1000,0,.12);
+   if(d.host)d.peer={s:clamp(m.s,-64,lengthM)+clamp(m.v,-145,145)*lag,x:clamp(m.x+m.vx*lag,-7.61,7.61),heading:clamp(m.heading,-3.15,3.15),speed:clamp(m.v,-145,145),lateralV:clamp(m.vx,-145,145),yaw:clamp(m.yaw,-5,5),mass:fleet[id][4],w:id>=6?1:.94,l:id===7?2.36:2.15,at:d.last};
+   remoteCar.damage=Number.isFinite(m.damage)?clamp(m.damage,0,60):0;
+   remoteCar.style=[0,1,2,3,6,7,8,9].includes(m.model)?m.model:1;d.next={s:clamp(m.s,-64,lengthM),x:clamp(m.x,-7.61,7.61),heading:clamp(m.heading,-3.15,3.15),v:clamp(m.v,-145,145),vx:clamp(m.vx,-145,145),lag,at:d.last}
   }
   if(m.type==='finish'&&Number.isFinite(m.t)&&m.t>=0&&!d.otherTime){d.otherTime=m.t;d.deadline=d.last+30000}
  }
 }
 function synced(d){
+ $('duelDamage').disabled=true;$('duelDamage').checked=d.damage;raceRules(d);
  d.synced=true;$('readyUp').hidden=false;statusDuel('已连接　·　'+routes[route][0]+'　·　双方准备后发车');
  sendDuel(d,{type:'ping',t:performance.now()})
 }
@@ -2802,15 +2875,18 @@ function crossLine(){
 function duelTick(now){
  const d=duel;
  if(d.next){
-  const n=d.next,k=.42;
-  remoteCar.s+=k*(clamp(n.s+n.v*clamp((now-n.at)/1000,0,.12),-64,lengthM)-remoteCar.s);
-  for(let key of ['x','heading'])remoteCar[key]+=k*(n[key]-remoteCar[key])
+  const n=d.next,dt=clamp((now-n.at)/1000+n.lag,0,.16);
+  const k=Math.abs(relativeS(n.s)-car.s)<10?.87:.42;
+  remoteCar.s+=k*(clamp(n.s+n.v*dt,-64,lengthM)-remoteCar.s);
+  remoteCar.x+=k*(clamp(n.x+n.vx*dt,-7.61,7.61)-remoteCar.x);
+  const turn=n.heading-remoteCar.heading;
+  remoteCar.heading+=k*Math.atan2(sin(turn),cos(turn))
  }
- if(now-d.sent>=48&&d.ch.bufferedAmount<8192){
-  d.sent=now;sendDuel(d,{type:'pos',model:fleet[save.id][8],s:car.s,x:car.x,heading:car.heading,v:car.speed})
+ if(now-d.sent>=30&&d.ch.bufferedAmount<8192){
+  d.sent=now;sendDuel(d,{type:'pos',model:fleet[save.id][8],s:car.s,x:car.x,heading:car.heading,v:car.speed*cos(car.heading)-car.side*sin(car.heading),vx:car.speed*sin(car.heading)+car.side*cos(car.heading),yaw:car.yaw,id:save.id,ack:d.ack,damage:Math.ceil(car.damage)})
  }
  const t=startAt-now;
- $('duelHUD').textContent=t>0?routes[route][0]+'　'+Math.ceil(t/1000):d.myTime?'已冲线　等待好友':d.otherTime?'好友已冲线　剩余 '+Math.max(0,Math.ceil((d.deadline-now)/1000))+' 秒':t> -1000?'出发！':duelGap();
+ $('duelHUD').textContent=t>0?routes[route][0]+'　'+Math.ceil(t/1000):d.myTime?'已冲线　等待好友':d.otherTime?'好友已冲线　剩余 '+Math.max(0,Math.ceil((d.deadline-now)/1000))+' 秒':t> -1000?'出发！':duelGap()+(d.damage?'　好友车损 '+(remoteCar.damage||0)+'%':'　无车损');
  if(d.myTime&&d.otherTime||now>d.deadline){
   const a=d.myTime||Infinity,b=d.otherTime||Infinity;
   online=false;state='finish';outcome=a===b?'平局':a<b?'双人冲刺 · 胜利':'双人冲刺 · 惜败';
@@ -2824,7 +2900,7 @@ async function signalDuel(action){
  try{
   let desc;
   if(action!=='create'){
-   if(!input.startsWith('RL5-'))throw Error();
+   if(!input.startsWith('RL6-'))throw Error();
    desc=JSON.parse(atob(input.slice(4)));
    if(desc.type!==(action==='join'?'offer':'answer')||typeof desc.sdp!=='string'||!desc.sdp.includes('m=application')||/m=(audio|video)/.test(desc.sdp))throw Error()
   }
@@ -2835,6 +2911,7 @@ async function signalDuel(action){
   closePeer();
   $('createRoom').disabled=$('joinRoom').disabled=true;
   statusDuel('正在收集连接信息…');
+  $('duelDamage').disabled=true;
   const pc=new RTCPeerConnection({iceServers:$('internet').checked?[{urls:'stun:stun.l.google.com:19302'}]:[]});
   const d=duel={pc,host:action==='create'};
   d.timer=setTimeout(()=>lost(d),120000);
@@ -2846,7 +2923,7 @@ async function signalDuel(action){
    const timer=setTimeout(ok,6500);pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete'){clearTimeout(timer);ok()}}
   });
   if(duel!==d)return;
-  $('localCode').value='RL5-'+btoa(JSON.stringify(pc.localDescription.toJSON()));
+  $('localCode').value='RL6-'+btoa(JSON.stringify(pc.localDescription.toJSON()));
   $('received').value='';$('joinRoom').hidden=true;$('applyReply').hidden=!d.host;
   statusDuel(d.host?'把邀请发给好友，收到回执后粘贴到上框并应用。':'请将回执发给房主，保持本页打开。')
  }catch(err){
@@ -2866,8 +2943,9 @@ function initDuelUI(){
   });$('tracks').showModal()
  });
  button('backTrack',()=>$('tracks').close());
+ $('duelDamage').onchange=()=>{hostDamage=$('duelDamage').checked;raceRules({damage:hostDamage})};
  button('network',()=>{
-  resetPair();$('raceBrief').textContent='房主赛道 · '+routes[route][0]+'　'+(route===4?laps+' 圈 · ':'')+(lengthM/1000).toFixed(2)+' km 无车流竞速，双方可穿过彼此。首人冲线后限时 30 秒，Esc 退出。';
+  resetPair();
   $('connect').showModal()
  });
  $('connect').oncancel=e=>{e.preventDefault();leaveDuel()};
@@ -2899,7 +2977,7 @@ function drive(input){
  const prior=car.hit;
  car.step(delta,input,{curve:curve(car.s),grade:0,half:8.58},rain);
  if(car.s< -64){car.s=-64;car.speed=Math.max(car.speed,0)}
- if(online){started=true;elapsed=duelTime();lapCheck();peak=Math.max(peak,car.speed);if(car.boost)nos=Math.max(0,nos-16*delta);if(car.s>=lengthM)crossLine();return}
+ if(online){started=true;elapsed=duelTime();if(car.hit>prior+.025)duelDamage(car.hit);duelContact(duel);lapCheck();peak=Math.max(peak,car.speed);if(car.boost)nos=Math.max(0,nos-16*delta);if(car.s>=lengthM)crossLine();return}
  if(!started&&Math.abs(car.speed)>.1){started=true;$('hint').hidden=true}
  if(!started)return;
  elapsed+=delta;spray*=.992;
